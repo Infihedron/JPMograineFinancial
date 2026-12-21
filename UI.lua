@@ -179,6 +179,37 @@ function UI.Check(parent, label, get, set)
   return b
 end
 
+-- A list that scrolls: put content in sf.body and call sf:SetContent(height).
+-- The bar only shows when there is something to scroll to.
+function UI.Scroll(parent, w, h, step)
+  local ok, sf = pcall(CreateFrame, "ScrollFrame", nil, parent, "UIPanelScrollFrameTemplate")
+  if not ok or not sf then sf = CreateFrame("ScrollFrame", nil, parent) end
+  sf:SetSize(w, h)
+  local body = CreateFrame("Frame", nil, sf); body:SetSize(w, h)
+  sf:SetScrollChild(body)
+  sf.body, sf.contentH = body, h
+  sf.scrollBarHideable = true   -- tells the template not to show an empty bar
+  -- the template hangs its bar outside the frame; bring it inside
+  local bar = sf.ScrollBar
+  if type(bar) ~= "table" or not bar.SetPoint then bar = nil end
+  if bar then
+    bar:ClearAllPoints()
+    bar:SetPoint("TOPRIGHT", sf, "TOPRIGHT", 0, -16); bar:SetPoint("BOTTOMRIGHT", sf, "BOTTOMRIGHT", 0, 16)
+  end
+  local function Range() return math.max(0, sf.contentH - h) end
+  sf:EnableMouseWheel(true)
+  sf:SetScript("OnMouseWheel", function(self, delta)
+    self:SetVerticalScroll(math.max(0, math.min(Range(), self:GetVerticalScroll() - delta * (step or 40))))
+  end)
+  function sf:SetContent(height)
+    self.contentH = math.max(height, 1)
+    body:SetHeight(self.contentH)
+    if self:GetVerticalScroll() > Range() then self:SetVerticalScroll(Range()) end
+    if bar then bar:SetShown(Range() > 0) end
+  end
+  return sf
+end
+
 -- Lines for charts (pooled per owner frame).
 function UI.LinePool(owner)
   local pool = { owner = owner, lines = {}, n = 0 }
@@ -234,6 +265,18 @@ function ns.RefreshMain()
   if main and main:IsShown() and current and pages[current] and pages[current].Refresh then
     ns.Safe(pages[current].Refresh, pages[current])
   end
+end
+
+-- The window's size setting, held to what fits the screen. Returns the scale in use.
+function UI.ApplyScale(recenter)
+  local want = ns.acct.settings.scale or 1
+  if not main then return want end
+  local fit = math.min((UIParent:GetWidth() or 0) / 960, (UIParent:GetHeight() or 0) / 640)
+  local real = fit > 0 and math.min(want, math.max(fit, 0.6)) or want
+  main:SetScale(real)
+  -- a moved window's position is measured in its own scale, so it would jump: center it
+  if recenter then main:ClearAllPoints(); main:SetPoint("CENTER") end
+  return real
 end
 
 local function BuildMain()
@@ -297,6 +340,7 @@ local function BuildMain()
   foot:SetText("JP Mograine Financial\226\132\162 \194\183 \194\169 2026 Infihedron")
 
   main:SetScript("OnShow", function()
+    UI.ApplyScale()
     main.subtitle:SetText(("Private banking for adventurers \194\183 %s, level %d"):format(UnitName("player") or "", UnitLevel("player") or 0))
     ShowPage(current or UI.pageOrder[1].name)
   end)

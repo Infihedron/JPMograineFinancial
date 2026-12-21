@@ -1,10 +1,20 @@
 # Changelog
 
-## 1.2.5 (2026-11-25)
+## 1.3.0 (2026-12-21)
 
-- Accounts can no longer claim gold you have already spent. When you spend more than Free, the difference now comes out of your accounts automatically, lowest priority first (the bottom of your list), and each account's history notes it. Before, accounts kept their balances and Free went negative, so a 44g mount fund could sit on top of 25g of real gold.
-- This is now on for everyone, including existing characters, and it also tidies up at login. If you would rather see the overdraft and decide yourself, turn it off in Settings; the Accounts page then shows a Cover it button whenever you are overdrawn.
-- Tip: put the accounts you care about most at the top. Up and Down set the order an overdraft is covered in.
+**Forecast by hours**
+- The Forecast tab has a new Hours view: your gold over the next 10, 25, 50, 100 or 250 hours played, at your current gold per hour. Training and account purchases still ahead of you appear at the hour you should reach their level.
+- At level 60 the forecast now works. It always uses hours, on the Forecast tab and the Dashboard, and accounts show how many hours are left ("Full in 32h") instead of a level you can't reach.
+
+**Accounts**
+- The account list scrolls, so you can have as many as you like. Before, only the first six were shown.
+- New Rebalance button: refills your accounts from the top of the list down, each to its target before the next gets anything. You see a before-and-after table first, and nothing moves until you confirm. Accounts with no target are refilled last: any extra goes to the lowest one, or back to Free if you have none.
+- Accounts can no longer claim gold you have already spent. When you spend more than Free, the difference comes out of your accounts automatically, lowest priority first (the bottom of your list), and each account's history notes it. This is on for everyone and also tidies up at login. To decide yourself, turn it off in Settings; the Accounts page then shows a Cover it button whenever you are overdrawn.
+
+**Window size**
+- Settings has a Window size choice, from 80% to 140%. It is held to what fits your screen.
+
+Thanks to the players who asked for the hourly forecast and the scrolling list.
 
 ## 1.2.4 (2026-11-24)
 

@@ -57,10 +57,12 @@ end
 local nowDots = {}
 local function DrawForecast(holder, lines, texts, w, h, levels, compact)
   lines:Reset(); texts:Reset()
-  local pts, gph, hpl = ns.Forecast(levels)
+  local byHours = ns.HourView()
+  local pts, gph, hpl
+  if byHours then pts, gph, hpl = ns.ForecastHours(ns.acct.settings.fcHours) else pts, gph, hpl = ns.Forecast(levels) end
   local padL, padB, padT, padR = 44, 22, 14, 14
   local cw, ch = w - padL - padR, h - padB - padT
-  if not ns.HasPace() then
+  if (byHours and not ns.GoldPerHour()) or not ns.HasPace() then
     if nowDots[holder] then nowDots[holder]:Hide() end
     local t = texts:Get(12, C.muted)
     t:SetPoint("CENTER", holder, "CENTER")
@@ -80,24 +82,20 @@ local function DrawForecast(holder, lines, texts, w, h, levels, compact)
   local short, shortLevel = 0, nil
   for _, p in ipairs(pts) do
     ymax = max(ymax, p.peak)
-    if p.after < short then short, shortLevel = p.after, p.level end
+    if p.after < short then short, shortLevel = p.after, p end
   end
   for _, g in ipairs(goals) do ymax = max(ymax, g.amount) end
   -- the last two levels you actually played, drawn solid to the left of "now"
-  local cur = pts[1].level
+  -- (hours count from now, so the hours view has no history on it)
+  local cur = pts[1].x
   local hist = {}
-  for _, h in ipairs(ns.LevelHistory()) do
+  for _, h in ipairs(byHours and {} or ns.LevelHistory()) do
     if h.level >= cur - 2 and h.level <= cur then hist[#hist + 1] = h; ymax = max(ymax, h.gold) end
   end
   ymax = max(ymax * 1.1, 10000)
   -- "now" sits partway through your current level, by experience
-  local frac = 0
-  if UnitXP and UnitXPMax then
-    local ok, xp, mx = pcall(function() return UnitXP("player"), UnitXPMax("player") end)
-    if ok and type(xp) == "number" and type(mx) == "number" and mx > 0 then frac = min(0.95, xp / mx) end
-  end
-  local nowX = cur + frac
-  local L0, L1 = (#hist > 0 and hist[1].level or cur), pts[#pts].level
+  local nowX = byHours and 0 or cur + ns.LevelProgress()
+  local L0, L1 = (#hist > 0 and hist[1].level or cur), pts[#pts].x
   local function X(l)
     if l == cur then l = nowX end
     return padL + (L1 > L0 and (l - L0) / (L1 - L0) or 0) * cw
@@ -113,11 +111,11 @@ local function DrawForecast(holder, lines, texts, w, h, levels, compact)
     t:SetPoint("RIGHT", holder, "BOTTOMLEFT", padL - 6, Y(v))
     t:SetText(floor(v / 10000) .. "g")
   end
-  local step = (L1 - L0) > 10 and 2 or 1
+  local step = byHours and (L1 - L0) / 5 or (L1 - L0) > 10 and 2 or 1
   for l = L0, L1, step do
     local t = texts:Get(10, C.muted, UI.NUM)
     t:SetPoint("TOP", holder, "BOTTOMLEFT", XL(l), padB - 4)
-    t:SetText(l == L0 and ("Lv " .. l) or tostring(l))
+    t:SetText(byHours and (l == 0 and "0h" or "+" .. l .. "h") or l == L0 and ("Lv " .. l) or tostring(l))
   end
   -- history: gold as you reached each recent level, then on to now
   for i, h in ipairs(hist) do
@@ -154,8 +152,8 @@ local function DrawForecast(holder, lines, texts, w, h, levels, compact)
       else
         t:SetPoint("BOTTOMRIGHT", holder, "BOTTOMLEFT", padL + cw - 4, ly)
       end
-      t:SetText(g.name .. " \194\183 " .. ns.Money(g.own))
       local eta = ns.ArrivalLevel(g.amount, pts)
+      t:SetText(g.name .. " \194\183 " .. ns.Money(g.own))
       if eta and eta <= L1 then
         local ring = texts:Get(16, C.gold)
         ring:SetPoint("CENTER", holder, "BOTTOMLEFT", X(eta), Y(g.amount))
@@ -166,12 +164,13 @@ local function DrawForecast(holder, lines, texts, w, h, levels, compact)
   -- the projection: rise between levels, step down for each level's costs
   for i = 2, #pts do
     local a, b = pts[i - 1], pts[i]
-    UI.Dashed(lines, X(a.level), Y(a.after), X(b.level), Y(b.peak), C.mint, 2.5, 7, 5)
+    UI.Dashed(lines, X(a.x), Y(a.after), X(b.x), Y(b.peak), C.mint, 2.5, 7, 5)
     if b.debit > 0 then
-      lines:Line(X(b.level), Y(b.peak), X(b.level), Y(b.after), C.red, 2)
+      lines:Line(X(b.x), Y(b.peak), X(b.x), Y(b.after), C.red, 2)
       if not compact and b.spend then
         local t = texts:Get(10, C.red)
-        t:SetPoint("RIGHT", holder, "BOTTOMLEFT", X(b.level) - 6, Y(b.after) + 6)
+        if X(b.x) < padL + 110 then t:SetPoint("LEFT", holder, "BOTTOMLEFT", X(b.x) + 6, Y(b.after) + 6)
+        else t:SetPoint("RIGHT", holder, "BOTTOMLEFT", X(b.x) - 6, Y(b.after) + 6) end
         t:SetText("account purchase")
       end
     end
@@ -189,19 +188,21 @@ local function DrawForecast(holder, lines, texts, w, h, levels, compact)
   dot:SetPoint("CENTER", holder, "BOTTOMLEFT", X(cur), Y(pts[1].peak))
   dot:Show()
   local nowLabel = texts:Get(10, C.mint)
-  nowLabel:SetPoint("TOP", holder, "BOTTOMLEFT", X(cur), Y(pts[1].peak) - 8)
+  if byHours then nowLabel:SetPoint("LEFT", holder, "BOTTOMLEFT", X(cur) + 10, Y(pts[1].peak) - 8)
+  else nowLabel:SetPoint("TOP", holder, "BOTTOMLEFT", X(cur), Y(pts[1].peak) - 8) end
   nowLabel:SetText("now")
   if shortLevel then
     local warn = texts:Get(compact and 11 or 12.5, C.red)
-    warn:SetText(("Short by about %s at level %d"):format(ns.Money(-short), shortLevel))
+    warn:SetText(("Short by about %s at level %d%s"):format(ns.Money(-short), shortLevel.level,
+      byHours and shortLevel.x > 0 and (", in " .. ns.Hours(shortLevel.x)) or ""))
     -- right of the drop (where the line sits at zero) if it fits, otherwise left of it;
     -- high enough to clear the goal labels that sit on the left
     local wide = warn.GetStringWidth and warn:GetStringWidth() or 0
     local wy = padB + 30
-    if X(shortLevel) + 8 + wide <= padL + cw - 4 then
-      warn:SetPoint("BOTTOMLEFT", holder, "BOTTOMLEFT", X(shortLevel) + 8, wy)
+    if X(shortLevel.x) + 8 + wide <= padL + cw - 4 then
+      warn:SetPoint("BOTTOMLEFT", holder, "BOTTOMLEFT", X(shortLevel.x) + 8, wy)
     else
-      warn:SetPoint("BOTTOMRIGHT", holder, "BOTTOMLEFT", max(X(shortLevel) - 8, padL + 4 + wide), wy)
+      warn:SetPoint("BOTTOMRIGHT", holder, "BOTTOMLEFT", max(X(shortLevel.x) - 8, padL + 4 + wide), wy)
     end
   end
   return pts, gph, hpl
@@ -295,6 +296,7 @@ ns.RegisterPage("Dashboard", function(page, f)
     else
       rate.value:SetText(gph and (ns.Money(gph) .. " / hour") or "--")
       rate.sub:SetText(overridden and "Your override" or gph and "Last 14 days, training excluded"
+        or UnitLevel("player") >= ns.MAX_LEVEL and "Gathering data: play about 30 minutes"
         or "Gathering data: finish two levels for gold per level")
     end
 
@@ -358,7 +360,7 @@ ns.RegisterPage("Dashboard", function(page, f)
         local col = UI.AccountColor(i, g)
         r.name:SetText(g.name)
         r.amt:SetText(t > 0 and (ns.Money(s) .. " / " .. ns.Money(t)) or ns.Money(s))
-        local eta = (t > 0 and s < t) and ns.GoalArrival(g, pts)
+        local eta = (t > 0 and s < t) and ns.GoalEta(g, pts)
         local bits = {}
         if g.rule then bits[#bits + 1] = ("Auto %d%%"):format(g.rule) end
         if g.kind == "training" and t > 0 then
@@ -372,7 +374,7 @@ ns.RegisterPage("Dashboard", function(page, f)
         else
           bits[#bits + 1] = ("%d%%"):format(floor(s / t * 100))
           if ns.CanFillNow(g) then bits[#bits + 1] = "Can fill now"
-          elseif eta then bits[#bits + 1] = ("ETA Lv %.1f"):format(eta) end
+          elseif eta then bits[#bits + 1] = "ETA " .. eta end
         end
         r.sub:SetText(table.concat(bits, " \194\183 "))
         r.name:Show(); r.amt:Show(); r.sub:Show(); r.bar:SetShown(true)
@@ -445,17 +447,21 @@ ns.RegisterPage("Accounts", function(page, f)
     if dlg then dlg.data = id end
   end
 
+  -- the list scrolls once there are more accounts than fit; rows are made as needed
+  local VISIBLE, ROW = 6, 46
+  local scroll = UI.Scroll(f, 918, VISIBLE * ROW, ROW); scroll:SetPoint("TOPLEFT", 0, -74)
   local rows = {}
-  for i = 1, 6 do
-    local r = UI.Box(f, C.panel, C.line)
-    r:SetSize(918, 44); r:SetPoint("TOPLEFT", 0, -74 - (i - 1) * 46)
+  local function Row(i)
+    if rows[i] then return rows[i] end
+    local r = UI.Box(scroll.body, C.panel, C.line)
+    r:SetSize(918, 44); r:SetPoint("TOPLEFT", 0, -(i - 1) * ROW)
     r.swatch = r:CreateTexture(nil, "OVERLAY"); r.swatch:SetSize(4, 36); r.swatch:SetPoint("LEFT", 4, 0)
     r.rank = UI.Text(r, 13, C.gold, UI.NUM); r.rank:SetPoint("LEFT", 14, 0)
     r.name = UI.Text(r, 12.5, C.text); r.name:SetPoint("TOPLEFT", 36, -7); r.name:SetWidth(200)
     r.note = UI.Text(r, 10.5, C.muted); r.note:SetPoint("TOPLEFT", 36, -25); r.note:SetWidth(210)
-    r.bar = UI.Bar(r, 150, 10); r.bar:SetPoint("LEFT", r, "LEFT", 240, 6)
+    r.bar = UI.Bar(r, 130, 10); r.bar:SetPoint("LEFT", r, "LEFT", 240, 6)
     r.amt = UI.Text(r, 11, C.muted, UI.NUM); r.amt:SetPoint("TOPLEFT", 240, -25)
-    r.eta = UI.Text(r, 11, C.text); r.eta:SetPoint("LEFT", 398, 0); r.eta:SetWidth(112)
+    r.eta = UI.Text(r, 11, C.text); r.eta:SetPoint("LEFT", 378, 0); r.eta:SetWidth(112)
     local x = -6
     local function Btn(label, w, fn)
       local b = UI.Button(r, label, w, 22, fn); b:SetPoint("RIGHT", x, 0); x = x - w - 4
@@ -469,8 +475,51 @@ ns.RegisterPage("Accounts", function(page, f)
     r.down = Btn("Down", 44, function() ns.MoveAccount(r.goalId, 1) end)
     r.up = Btn("Up", 32, function() ns.MoveAccount(r.goalId, -1) end)
     rows[i] = r
+    return r
   end
-  local more = UI.Text(f, 10.5, C.muted); more:SetPoint("TOPLEFT", 0, -74 - 6 * 46 - 2)
+  local more = UI.Text(f, 10.5, C.muted); more:SetPoint("TOPLEFT", 0, -74 - VISIBLE * ROW - 8)
+
+  -- Rebalance: a before-and-after table, then Confirm
+  local pv = UI.Box(f, C.frame, C.trim); pv:SetSize(560, 372); pv:SetPoint("TOP", 0, -40)
+  pv:SetFrameLevel(f:GetFrameLevel() + 50); pv:EnableMouse(true); pv:Hide()
+  local pvHead = UI.Heading(pv, "Rebalance your accounts"); pvHead:SetPoint("TOPLEFT", 14, -12)
+  local pvHow = UI.Text(pv, 11, C.muted); pvHow:SetPoint("TOPLEFT", 14, -34); pvHow:SetWidth(532)
+  pvHow:SetText("Refills your accounts from the top of the list down, each to its target before the next gets anything.")
+  for _, h in ipairs({ { "ACCOUNT", 14 }, { "NOW", 230 }, { "AFTER", 340 }, { "CHANGE", 450 } }) do
+    local t = UI.Text(pv, 10, C.muted); t:SetPoint("TOPLEFT", h[2], -66); t:SetText(h[1])
+  end
+  local pvScroll = UI.Scroll(pv, 532, 200, 20); pvScroll:SetPoint("TOPLEFT", 14, -82)
+  local pvPool = TextPool(pvScroll.body)
+  local pvNote = UI.Text(pv, 11.5, C.text); pvNote:SetPoint("BOTTOMLEFT", 14, 54); pvNote:SetWidth(532)
+  local function FillPreview()
+    local list, toFree, changed = ns.RebalancePlan()
+    if not changed then pv:Hide(); return end
+    pvPool:Reset()
+    for i, e in ipairs(list) do
+      local y, d = -(i - 1) * 20, e.to - e.from
+      local function Cell(x, text, col, font)
+        local t = pvPool:Get(11.5, col, font); t:SetPoint("TOPLEFT", x, y); t:SetText(text)
+      end
+      Cell(0, e.g.name:sub(1, 30), C.text)
+      Cell(216, ns.Money(e.from), C.muted, UI.NUM)
+      Cell(326, ns.Money(e.to), C.text, UI.NUM)
+      Cell(436, d == 0 and "-" or (d > 0 and "+" or "") .. ns.Money(d), d > 0 and C.green or d < 0 and C.red or C.muted, UI.NUM)
+    end
+    pvScroll:SetContent(#list * 20)
+    pvNote:SetText(ns.Free() < 0 and "This also settles your overdraft."
+      or toFree > 0 and ("Every target is full, so %s goes back to Free."):format(ns.Money(toFree))
+      or "Free is not touched. Gold only moves between your accounts.")
+    pv:Show()
+  end
+  UI.Button(pv, "Rebalance", 120, 26, function() ns.Rebalance(); pv:Hide() end):SetPoint("BOTTOMRIGHT", -14, 14)
+  UI.Button(pv, "Cancel", 90, 26, function() pv:Hide() end):SetPoint("BOTTOMRIGHT", -142, 14)
+  page.preview = pv
+  page.rebalance = UI.Button(f, "Rebalance", 100, 24, function()
+    if pv:IsShown() then pv:Hide(); return end
+    local _, _, changed = ns.RebalancePlan()
+    if changed then FillPreview() else ns.Say("Your accounts are already in balance: nothing to move.") end
+  end)
+  page.rebalance:SetPoint("TOPRIGHT", f, "TOPLEFT", 918, -74 - VISIBLE * ROW - 4)
 
   local presets = UI.Text(f, 11, C.muted); presets:SetPoint("BOTTOMLEFT", 0, 96); presets:SetText("OPEN AN ACCOUNT")
   for i, p in ipairs(ns.PRESETS) do
@@ -509,8 +558,11 @@ ns.RegisterPage("Accounts", function(page, f)
     local saved = ns.Balances()
     local pts = ns.Forecast(15)
     local list = ns.char.goals
-    for i, r in ipairs(rows) do
-      local g = list[i]
+    local wide = #list > VISIBLE and 896 or 918   -- leave room for the scroll bar
+    scroll:SetContent(#list * ROW)
+    for i = 1, max(#list, #rows) do
+      local r, g = Row(i), list[i]
+      r:SetWidth(wide)
       r:SetShown(g ~= nil)
       if g then
         r.goalId = g.id
@@ -530,15 +582,18 @@ ns.RegisterPage("Accounts", function(page, f)
         r.note:SetText(#note > 0 and table.concat(note, ", ") or "Savings")
         r.bar:Set(t > 0 and s / t or (s > 0 and 1 or 0), col)
         r.amt:SetText(t > 0 and (ns.Money(s) .. " of " .. ns.Money(t)) or ns.Money(s))
-        local eta = (t > 0 and s < t) and ns.GoalArrival(g, pts)
+        local eta, inHours
+        if t > 0 and s < t then eta, inHours = ns.GoalEta(g, pts) end
         r.eta:SetText(t <= 0 and (g.kind == "training" and "Visit your trainer" or "") or s >= t and "|cff5fd08aFunded|r" or
-          ns.CanFillNow(g) and "|cff5fd08aCan fill now|r" or eta and ("Full around Lv %.1f"):format(eta) or ns.NoArrivalReason(g))
+          ns.CanFillNow(g) and "|cff5fd08aCan fill now|r" or eta and ((inHours and "Full in " or "Full around ") .. eta) or ns.NoArrivalReason(g))
         r.up:SetEnabled(i > 1); r.down:SetEnabled(i < #list)
         r.set:SetShown(g.kind ~= "training")
         r.out:SetEnabled(s > 0)
       end
     end
-    more:SetText(#list > #rows and ("+%d more accounts not shown"):format(#list - #rows) or "")
+    more:SetText(#list > VISIBLE and ("%d accounts. Scroll for the rest."):format(#list) or "")
+    page.rebalance:SetShown(#list > 1)
+    if pv:IsShown() then FillPreview() end   -- keep the table true if gold moves while it is open
   end
 end)
 
@@ -708,6 +763,23 @@ ns.RegisterPage("Forecast", function(page, f)
   local chart = CreateFrame("Frame", nil, box); chart:SetPoint("TOPLEFT", 6, -6); chart:SetSize(906, 318)
   local lines, texts = UI.LinePool(chart), TextPool(chart)
 
+  -- by levels, or by hours played (at the level cap, hours are all there is)
+  local set = function(k, v) return function() ns.acct.settings[k] = v; page:Refresh() end end
+  local hv = { hours = {} }
+  hv.byLevels = UI.Button(box, "Levels", 60, 20, set("fcView", "levels"))
+  hv.byLevels:SetPoint("TOPRIGHT", box, "TOPRIGHT", -314, -8)
+  hv.byHours = UI.Button(box, "Hours", 60, 20, set("fcView", "hours"))
+  hv.byHours:SetPoint("LEFT", hv.byLevels, "RIGHT", 4, 0)
+  for i, n in ipairs({ 10, 25, 50, 100, 250 }) do
+    local b = UI.Button(box, n .. "h", 42, 20, set("fcHours", n))
+    b:SetPoint("LEFT", i == 1 and hv.byHours or hv.hours[i - 1], "RIGHT", i == 1 and 14 or 4, 0)
+    b.span = n
+    hv.hours[i] = b
+  end
+  -- keep the buttons above the chart's lines
+  for _, b in ipairs({ hv.byLevels, hv.byHours, unpack(hv.hours) }) do b:SetFrameLevel(chart:GetFrameLevel() + 5) end
+  page.hv = hv
+
   local a = Card(f, 450, 140, "Assumptions"); a:SetPoint("TOPLEFT", box, "BOTTOMLEFT", 0, -10)
   -- pace: by level (your own rising curve) or by hour
   local byLevel, byHour
@@ -739,7 +811,7 @@ ns.RegisterPage("Forecast", function(page, f)
   local hlines, htexts = UI.LinePool(hchart), TextPool(hchart)
   page.hmode, page.hrange = "level", 30
   local hm = {}
-  local function HBtn(label, w, fn) local b = UI.Button(hbox, label, w, 20, fn); return b end
+  local function HBtn(label, w, fn) local b = UI.Button(hbox, label, w, 20, fn); b:SetFrameLevel(hchart:GetFrameLevel() + 5); return b end
   hm.level = HBtn("By level", 72, function() page.hmode = "level"; page:Refresh() end)
   hm.level:SetPoint("TOPRIGHT", hbox, "TOPRIGHT", -330, -8)
   hm.date = HBtn("By date", 72, function() page.hmode = "date"; page:Refresh() end)
@@ -772,12 +844,18 @@ ns.RegisterPage("Forecast", function(page, f)
       ns.DrawHistory(hchart, hlines, htexts, hover, 906, 318, page.hmode, page.hrange or nil, h1, h2)
       return
     end
-    sub:SetText("Projected gold by level. Training and account purchases (like your mount) step the line down at their level.")
+    local inHours = ns.HourView()
+    hv.byLevels:SetShown(UnitLevel("player") < ns.MAX_LEVEL)
+    hv.byLevels:SetSelected(not inHours); hv.byHours:SetSelected(inHours)
+    for _, b in ipairs(hv.hours) do b:SetShown(inHours); b:SetSelected(b.span == ns.acct.settings.fcHours) end
+    byLevel:SetShown(not inHours); byHour:SetShown(not inHours)
+    d.title:SetText(inHours and "PLANNED COSTS IN THIS WINDOW" or "PLANNED COSTS BY LEVEL")
+    sub:SetText(inHours and "Projected gold by hours played from now, at your gold per hour." or "Projected gold by level. Training and account purchases (like your mount) step the line down at their level.")
     local pts, gph, hpl = DrawForecast(chart, lines, texts, 906, 318, 12, false)
     local g, go = ns.GoldPerHour()
     local h, ho = ns.HoursPerLevel()
     local fNet, _, info = ns.PerLevelPace()
-    local levelMode = ns.acct.settings.pace ~= "hour"
+    local levelMode = ns.acct.settings.pace ~= "hour" and not inHours
     byLevel:SetSelected(levelMode); byHour:SetSelected(not levelMode)
     if levelMode and fNet and not go then
       local cur = UnitLevel("player")
@@ -786,22 +864,23 @@ ns.RegisterPage("Forecast", function(page, f)
     elseif levelMode and not go then
       a.rate:SetText(("By level needs two finished levels; until then, by hour: %s."):format(g and ns.Money(g) or "not enough data"))
     else
-      a.rate:SetText(("Gold per hour: %s%s"):format(g and ns.Money(g) or "not enough data", go and " (your override, so pacing by hour)" or ""))
+      a.rate:SetText(("Gold per hour: %s%s"):format(g and ns.Money(g) or "not enough data", go and " (your override)" or inHours and g and " (last 14 days, training excluded)" or ""))
     end
-    a.hpl:SetText(("Hours per level: %.1f%s"):format(h, ho and " (your override)" or ""))
+    a.hpl:SetText(UnitLevel("player") >= ns.MAX_LEVEL and "Hours per level: not used at the level cap" or ("Hours per level: %.1f%s"):format(h, ho and " (your override)" or ""))
     d.pool:Reset()
     local y = -28
     for _, p in ipairs(pts or {}) do
       if p.debit > 0 and y > -130 then
         local l = d.pool:Get(11.5, C.text); l:SetPoint("TOPLEFT", 12, y)
-        l:SetText(("Level %d%s"):format(p.level, p.spend and " (includes an account purchase)" or ""))
+        l:SetText(("Level %d%s%s"):format(p.level, inHours and p.x > 0 and (", in " .. ns.Hours(p.x)) or "",
+          p.spend and " (includes an account purchase)" or ""))
         local v = d.pool:Get(11.5, C.red, UI.NUM); v:SetPoint("TOPRIGHT", -12, y); v:SetText("-" .. ns.Money(p.debit))
         y = y - 18
       end
     end
     if y == -28 then
       local l = d.pool:Get(11, C.muted); l:SetPoint("TOPLEFT", 12, y); l:SetWidth(430)
-      l:SetText("No planned costs yet. Visit your class trainer, or open an account with a level such as Riding at 40.")
+      l:SetText(inHours and "No planned costs in this window." or "No planned costs yet. Visit your class trainer, or open an account with a level such as Riding at 40.")
     end
   end
 end)
@@ -1117,6 +1196,15 @@ ns.RegisterPage("Settings", function(page, f)
     UI.Check(f, c[1], c[2], c[3]):SetPoint("TOPLEFT", col * 460, -30 - row * 30)
   end
 
+  local sizeText = UI.Text(f, 12, C.text); sizeText:SetPoint("TOPLEFT", 4, -126); sizeText:SetText("Window size")
+  local sizeBtns = {}
+  for i, v in ipairs({ 0.8, 0.9, 1, 1.1, 1.25, 1.4 }) do
+    local b = UI.Button(f, floor(v * 100 + 0.5) .. "%", 54, 22, function() s().scale = v; UI.ApplyScale(true); page:Refresh() end)
+    b:SetPoint("TOPLEFT", 90 + (i - 1) * 58, -121)
+    sizeBtns[v] = b
+  end
+  local sizeNote = UI.Text(f, 10.5, C.muted); sizeNote:SetPoint("TOPLEFT", 446, -127)
+
   local data = Card(f, 450, 300, "Your data"); data:SetPoint("TOPLEFT", 0, -150)
   data.size = UI.Text(data, 12, C.text); data.size:SetPoint("TOPLEFT", 12, -30); data.size:SetWidth(426)
   local keep = UI.Text(data, 11.5, C.muted); keep:SetPoint("TOPLEFT", 12, -78); keep:SetText("Keep every transaction for:")
@@ -1158,6 +1246,9 @@ ns.RegisterPage("Settings", function(page, f)
     "Commands: /jpm  \194\183  /jpm plan  \194\183  /jpm watch <item> [target]  \194\183  /jpm report  \194\183  /jpm debug  \194\183  /jpm log")
 
   function page:Refresh()
+    for v, b in pairs(sizeBtns) do b:SetSelected(abs((s().scale or 1) - v) < 0.01) end
+    local real = UI.ApplyScale()
+    sizeNote:SetText(real < (s().scale or 1) and ("Held at %d%% so it fits your screen."):format(floor(real * 100)) or "")
     local bytes, n = ns.StorageEstimate()
     data.size:SetText(("About %d KB saved for this character: %d transactions, %d days, %d months, %d price points.")
       :format(math.ceil(bytes / 1024), n.raw, n.days, n.months, n.prices))

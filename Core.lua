@@ -13,7 +13,8 @@
      Core: saved data, events, error capture, debug log, slash commands, diagnostics. ]]
 
 local ADDON, ns = ...
-ns.VERSION = "1.2.5"
+ns.VERSION = "1.3.0"
+ns.MAX_LEVEL = 60
 ns.SCHEMA = 5
 ns.NAME = "JP Mograine Financial"
 ns.GOLD_HEX = "e9c86a"
@@ -81,6 +82,7 @@ local ACCOUNT_DEFAULTS = {
     rawDays = 14, debug = false, autoPlan = true, includeProfTraining = false, includePetTraining = true, overdraft = "pull", pace = "level",
     minimap = { angle = 215, hide = false }, morgrimCreature = 8256,   -- Curator Thorius, Ironforge
     rateOverride = nil, hplOverride = nil,
+    fcView = "levels", fcHours = 50, scale = 1,
   },
   wishlist = {}, household = {}, log = {}, errors = {}, uncat = {},
 }

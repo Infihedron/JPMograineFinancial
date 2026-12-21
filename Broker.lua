@@ -12,7 +12,8 @@ local function Text()
   parts[#parts + 1] = free < 0 and ("|cfff08b80overdrawn %s|r"):format(ns.Money(-free))
     or ("free " .. ns.Money(free, true))
   local fNet = ns.acct.settings.pace ~= "hour" and ns.PerLevelPace()
-  if fNet then parts[#parts + 1] = ns.Money(fNet(UnitLevel("player"))) .. "/lvl" end
+  if fNet then parts[#parts + 1] = ns.Money(fNet(UnitLevel("player"))) .. "/lvl"
+  elseif UnitLevel("player") >= ns.MAX_LEVEL and ns.GoldPerHour() then parts[#parts + 1] = ns.Money(ns.GoldPerHour()) .. "/hr" end
   return table.concat(parts, " \194\183 ")
 end
 

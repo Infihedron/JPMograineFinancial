@@ -282,6 +282,47 @@ function ns.CoverOverdraft(quiet)
   return moved
 end
 
+-- Rebalance: pool the gold held in accounts and refill them in order, each to its
+-- target before the next gets anything. What is left once every target is full goes
+-- to the lowest account with no target, or back to Free if there is none.
+-- Free is otherwise untouched (an overdraft is settled first, from the pool).
+-- Returns a list of { account, from, to }, the amount returned to Free, and whether
+-- anything would change. Nothing moves until ns.Rebalance().
+function ns.RebalancePlan()
+  local list, _, held, free = {}, ns.Balances()
+  local pool, sink = max(0, held + min(0, free)), nil
+  for i, g in ipairs(ns.char.goals) do
+    local have, want = g.balance or 0, ns.GoalTarget(g)
+    if g.kind == "training" then
+      -- before the first trainer visit its target is unknown: leave what it holds
+      if want <= 0 and not ns.char.debits.scannedAt then want = have end
+    elseif want <= 0 then
+      want, sink = 0, i
+    end
+    local to = min(want, pool)
+    pool = pool - to
+    list[i] = { g = g, from = have, to = to }
+  end
+  if sink then list[sink].to, pool = list[sink].to + pool, 0 end
+  local changed = false
+  for _, e in ipairs(list) do if e.from ~= e.to then changed = true end end
+  return list, pool, changed
+end
+
+function ns.Rebalance()
+  local list, toFree, changed = ns.RebalancePlan()
+  if not changed then return false end
+  for _, e in ipairs(list) do
+    if e.from ~= e.to then
+      e.g.balance = e.to
+      Note(e.g, e.to - e.from, "rebalanced")
+    end
+  end
+  ns.Say("Accounts rebalanced, top of the list first." .. (toFree > 0 and (" %s went back to Free."):format(ns.Money(toFree)) or ""))
+  ns.Fire("JPMF_GOALS_CHANGED")
+  return true
+end
+
 -- Gold can change while you are logged out (mail, another addon, a server fix):
 -- tidy up at login too.
 ns.On("PLAYER_LOGIN", function()
@@ -676,10 +717,31 @@ end)
 ---------------------------------------------------------------------------
 -- Forecast
 ---------------------------------------------------------------------------
+-- Purchases accounts make at a level still ahead of you (like the mount at 40).
+local function PlannedPurchases(cur)
+  local at = {}
+  for _, g in ipairs(ns.char.goals) do
+    if g.spend and g.level and g.level > cur then
+      at[g.level] = (at[g.level] or 0) + ns.GoalTarget(g)
+    end
+  end
+  return at
+end
+
+-- How far into the current level you are, 0 to 0.95.
+function ns.LevelProgress()
+  if UnitXP and UnitXPMax then
+    local ok, xp, mx = pcall(function() return UnitXP("player"), UnitXPMax("player") end)
+    if ok and type(xp) == "number" and type(mx) == "number" and mx > 0 then return min(0.95, xp / mx) end
+  end
+  return 0
+end
+
 -- Points by level: peak (before that level's costs) and after (once paid).
+-- x is the position on the chart: the level here, hours played in ForecastHours.
 function ns.Forecast(levels)
   local cur = UnitLevel("player")
-  local maxL = min(cur + (levels or 10), 60)
+  local maxL = min(cur + (levels or 10), ns.MAX_LEVEL)
   local gph = ns.GoldPerHour() or 0
   local hpl = ns.HoursPerLevel()
   local perLevel = gph * hpl
@@ -689,33 +751,66 @@ function ns.Forecast(levels)
   local fNet, _, info
   if s.pace ~= "hour" and not s.rateOverride then fNet, _, info = ns.PerLevelPace() end
   local debits = ns.Debits()
-  local spendAt = {}
-  for _, g in ipairs(ns.char.goals) do
-    if g.spend and g.level and g.level > cur then
-      spendAt[g.level] = (spendAt[g.level] or 0) + ns.GoalTarget(g)
-    end
-  end
+  local spendAt = PlannedPurchases(cur)
   local gold = GetMoney()
   local due = debits[cur] or 0
-  local pts = { { level = cur, peak = gold, after = gold - due, debit = due } }
+  local pts = { { x = cur, level = cur, peak = gold, after = gold - due, debit = due } }
   gold = gold - due
   for lvl = cur + 1, maxL do
     gold = gold + (fNet and fNet(lvl - 1) or perLevel)
     local d = (debits[lvl] or 0) + (spendAt[lvl] or 0)
-    pts[#pts + 1] = { level = lvl, peak = gold, after = gold - d, debit = d, spend = spendAt[lvl] }
+    pts[#pts + 1] = { x = lvl, level = lvl, peak = gold, after = gold - d, debit = d, spend = spendAt[lvl] }
     gold = gold - d
   end
   return pts, gph, hpl, fNet and info or nil
 end
 
--- When does the forecast first hold `amount`? Returns a fractional level or nil.
+-- The same forecast by hours played from now, at your gold per hour. Costs planned
+-- for a level land at the hour you should reach it; at the level cap there are none.
+function ns.ForecastHours(span)
+  span = span or 50
+  local cur, gph, hpl = UnitLevel("player"), ns.GoldPerHour() or 0, ns.HoursPerLevel()
+  local debits, spendAt = ns.Debits(), PlannedPurchases(cur)
+  local gold, due = GetMoney(), debits[cur] or 0
+  local pts = { { x = 0, level = cur, peak = gold, after = gold - due, debit = due } }
+  gold = gold - due
+  local t, last = (1 - ns.LevelProgress()) * hpl, 0
+  for lvl = cur + 1, ns.MAX_LEVEL do
+    if t > span then break end
+    local d = (debits[lvl] or 0) + (spendAt[lvl] or 0)
+    if d > 0 then
+      gold = gold + gph * (t - last)
+      pts[#pts + 1] = { x = t, level = lvl, peak = gold, after = gold - d, debit = d, spend = spendAt[lvl] }
+      gold, last = gold - d, t
+    end
+    t = t + hpl
+  end
+  if last < span then
+    gold = gold + gph * (span - last)
+    pts[#pts + 1] = { x = span, peak = gold, after = gold, debit = 0 }
+  end
+  return pts, gph, hpl
+end
+
+-- Is the forecast shown by hours? Your choice while leveling, always at the cap.
+function ns.HourView()
+  return UnitLevel("player") >= ns.MAX_LEVEL or ns.acct.settings.fcView == "hours"
+end
+
+function ns.Hours(h)
+  if h < 1 then return "under 1h" end
+  return h < 10 and ("%.1fh"):format(h) or ("%dh"):format(floor(h + 0.5))
+end
+
+-- When does the forecast first hold `amount`? Returns a fractional level (or hours,
+-- for an hourly forecast) or nil.
 function ns.ArrivalLevel(amount, pts)
   pts = pts or ns.Forecast(15)
-  if pts[1].peak >= amount then return pts[1].level end
+  if pts[1].peak >= amount then return pts[1].x end
   for i = 2, #pts do
     local a, b = pts[i - 1].after, pts[i].peak
     if b >= amount and b > a then
-      return pts[i].level - 1 + (amount - a) / (b - a)
+      return pts[i - 1].x + (pts[i].x - pts[i - 1].x) * (amount - a) / (b - a)
     end
   end
   return nil
@@ -770,9 +865,55 @@ function ns.GoalArrival(goal, pts)
   return nil
 end
 
+-- Hours of play until an account is full at your current pace, or nil.
+local HOURS_AHEAD = 500
+function ns.GoalHours(goal)
+  local room = ns.AccountRoom(goal)
+  if room == math.huge then return nil end
+  if room == 0 then return 0 end
+  if goal.rule then
+    local iph = ns.IncomePerHour()
+    if iph and iph > 0 then
+      local h = room / (iph * goal.rule / 100)
+      return h <= HOURS_AHEAD and h or nil
+    end
+  end
+  if not ns.GoldPerHour() then return nil end
+  local need = room
+  for _, g in ipairs(ns.char.goals) do
+    if g.kind ~= "training" then need = need + (g.balance or 0) end
+  end
+  local pts = ns.ForecastHours(HOURS_AHEAD)
+  if goal.spend and goal.level and goal.level > UnitLevel("player") then return ns.ArrivalLevel(need, pts) end
+  -- full once your gold stays above it through every planned cost still ahead
+  for i = #pts, 1, -1 do
+    if pts[i].after < need then
+      local a, b = pts[i], pts[i + 1]
+      if not b then return nil end
+      return a.x + (b.x - a.x) * (need - a.after) / (b.peak - a.after)
+    end
+  end
+  return 0
+end
+
+-- When an account fills, for the screen: "Lv 41.5", or "32h" in the hours view.
+function ns.GoalEta(goal, pts)
+  if ns.HourView() then
+    local h = ns.GoalHours(goal)
+    return h and ns.Hours(h) or nil, true
+  end
+  local lvl = ns.GoalArrival(goal, pts)
+  return lvl and ("Lv %.1f"):format(lvl) or nil, false
+end
+
 -- Why an account has no arrival estimate, in a few words for the screen.
 function ns.NoArrivalReason(goal)
   if ns.AccountRoom(goal) == math.huge then return "No target" end
+  if ns.HourView() then
+    local gph = ns.GoldPerHour()
+    if not gph then return "Needs play data" end
+    return gph <= 0 and "Not at this pace" or HOURS_AHEAD .. "+ hours away"
+  end
   if not ns.HasPace() then return "Needs play data" end
   local gph = ns.GoldPerHour() or 0
   if gph <= 0 and not ns.PerLevelPace() then return "Not at this pace" end
@@ -880,10 +1021,12 @@ function ns.MorgrimLines()
     if t > 0 and s >= t then
       lines[#lines + 1] = ("Your %s account is fully funded at %s. Well done."):format(top.name, ns.Money(t))
     elseif t > 0 then
-      local eta = ns.GoalArrival(top, pts)
+      local eta, inHours = ns.GoalEta(top, pts)
       local when = ns.CanFillNow(top) and " You have enough free gold to fill it today, if you wish."
-        or eta and (" At your pace it fills around level %.1f."):format(eta)
+        or eta and inHours and (" At your pace it fills in about %s of play."):format(eta)
+        or eta and (" At your pace it fills around level %s."):format((eta:gsub("Lv ", "")))
         or (ns.NoArrivalReason(top) == "Needs play data" and " I need more play time before I can date it."
+          or inHours and " At your current pace it is a very long way off. A standing order would help."
           or " At your current pace it does not fill in the next fifteen levels. A standing order would help.")
       lines[#lines + 1] = ("Your %s account stands at %s of %s, %d percent.%s"):format(top.name, ns.Money(s), ns.Money(t),
         floor(s / t * 100), when)
@@ -918,7 +1061,7 @@ function ns.MorgrimLines()
     local rows, last = ns.LevelRows(), nil
     for _, r in ipairs(rows) do if r.complete then last = r end end
     lines[#lines + 1] = ("Your level %d brought in %s after running costs. At this rate, level %d should bring about %s. Income rises as you climb; plan accordingly."):format(
-      last.level, ns.Money(last.net), cur + 3, ns.Money(fNet(cur + 3)))
+      last.level, ns.Money(last.net), min(cur + 3, ns.MAX_LEVEL), ns.Money(fNet(min(cur + 3, ns.MAX_LEVEL))))
   elseif gph and gph > 0 then
     lines[#lines + 1] = ("You are clearing %s per hour played. Steady work."):format(ns.Money(gph))
   end

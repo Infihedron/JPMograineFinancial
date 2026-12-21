@@ -444,8 +444,10 @@ end
 
 -- Fit your net gold per level against level, so the forecast expects income to
 -- rise as you level. Uses your last eight complete levels; needs at least two.
--- Returns fNet(level), fIncome(level) and a note, or nil.
+-- Returns fNet(level), fIncome(level) and a note, or nil. At the level cap there are
+-- no more levels to pace by, so everything falls back to gold per hour.
 function ns.PerLevelPace()
+  if UnitLevel("player") >= ns.MAX_LEVEL then return nil end
   local pts = {}
   for _, r in ipairs(ns.LevelRows()) do
     if r.complete then pts[#pts + 1] = r end
