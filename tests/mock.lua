@@ -32,9 +32,24 @@ print = function(...) local t = {} for i=1,select('#',...) do t[#t+1]=tostring(s
 -- generic widget stub
 FRAMES = {}
 local mt = {}
+METHODS = {}   -- every widget method the addon calls, by name
+local POINTS = { TOPLEFT=1, TOP=1, TOPRIGHT=1, LEFT=1, CENTER=1, RIGHT=1, BOTTOMLEFT=1, BOTTOM=1, BOTTOMRIGHT=1 }
 mt.__index = function(t, k)
   local f
-  if k == "GetText" then f = function(self) return rawget(self, "_text") or "" end
+  if type(k) == "string" and k:match("^%u") then METHODS[k] = true end
+  -- like the game: a frame can only be anchored to another frame or region, never to a plain table
+  if k == "SetPoint" then f = function(self, p, rel, rp)
+      assert(POINTS[p], "SetPoint: bad point " .. tostring(p))
+      if type(rel) == "table" then
+        assert(getmetatable(rel) == mt, "SetPoint: relativeTo is not a frame or region")
+        assert(rp == nil or type(rp) == "number" or POINTS[rp], "SetPoint: bad relative point " .. tostring(rp))
+      end
+    end
+  elseif k == "SetScrollChild" then f = function(self, c) assert(getmetatable(c) == mt, "SetScrollChild: not a frame") end
+  elseif k == "SetStartPoint" or k == "SetEndPoint" then f = function(self, p, rel)
+      assert(POINTS[p] and getmetatable(rel) == mt, k .. ": bad anchor")
+    end
+  elseif k == "GetText" then f = function(self) return rawget(self, "_text") or "" end
   elseif k == "SetText" then f = function(self, v) rawset(self, "_text", v) end
   elseif k == "SetScript" then f = function(self, n, fn) local s = rawget(self, "_scripts") or {}; s[n] = fn; rawset(self, "_scripts", s) end
   elseif k == "HookScript" then f = function(self, n, fn) local s = rawget(self, "_scripts") or {}; s[n] = fn; rawset(self, "_scripts", s) end

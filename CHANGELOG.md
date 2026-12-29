@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.1 (2026-12-29)
+
+- Fixed: the Accounts page was blank in 1.3.0. A button on it was attached to something the game does not accept, which stopped the rest of the page from loading. Your accounts and balances were never affected. Thanks to mogdaddy for the report.
+
 ## 1.3.0 (2026-12-21)
 
 **Forecast by hours**

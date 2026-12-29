@@ -13,7 +13,7 @@
      Core: saved data, events, error capture, debug log, slash commands, diagnostics. ]]
 
 local ADDON, ns = ...
-ns.VERSION = "1.3.0"
+ns.VERSION = "1.3.1"
 ns.MAX_LEVEL = 60
 ns.SCHEMA = 5
 ns.NAME = "JP Mograine Financial"

@@ -409,7 +409,7 @@ ns.RegisterPage("Accounts", function(page, f)
   sum.seg = UI.SegBar(sum, 240, 12); sum.seg:SetPoint("RIGHT", sum, "RIGHT", -12, 0)
   -- only shown when overdrawn and automatic covering is off
   sum.cover = UI.Button(sum, "Cover it", 76, 22, function() ns.CoverOverdraft() end)
-  sum.cover:SetPoint("RIGHT", sum.seg, "LEFT", -10, 0)
+  sum.cover:SetPoint("RIGHT", sum.seg.bg, "LEFT", -10, 0)   -- the bar's texture: the game only anchors to real frames
 
   local function Selected() return ns.FindAccount(page.pick) end
   Popup("JPMF_SET_TARGET", "Target for this account (for example 90g or 12g 50s). Leave empty for no target:", function(id, text)
